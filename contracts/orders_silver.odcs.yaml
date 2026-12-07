@@ -1,10 +1,17 @@
 # ODCS v3 data contract for the silver orders table.
-# It has ONE quality rule on purpose: total_amount must be between 0 and 100000.
+# 7 quality rules. DQX turns each one into a DQX check:
+#   required           -> is_not_null      (completeness)
+#   unique             -> is_unique        (uniqueness)
+#   pattern            -> regex_match      (validity)
+#   minimum + maximum  -> is_in_range      (validity)
+#   engine: dqx rules  -> foreign_key      (consistency: customer must exist)
+#                      -> sql_expression   (timeliness: no future dates, warn only)
+# {{ catalog }} and {{ schema }} are filled in by notebook 02 before DQX reads the contract.
 apiVersion: v3.0.2
 kind: DataContract
 id: urn:datacontract:demo:orders_silver
 name: Orders (silver)
-version: 1.0.0
+version: 2.0.0
 status: active
 description:
   purpose: Clean orders, ready for reporting.
@@ -19,24 +26,72 @@ schema:
   - name: orders_silver
     physicalName: orders_silver
     physicalType: table
+
+    # Table-level rule, written out in DQX format
+    quality:
+      - type: custom
+        engine: dqx
+        dimension: consistency
+        description: Every order must point to a customer that exists.
+        implementation:
+          name: customer_id_exists_in_customers
+          criticality: error
+          check:
+            function: foreign_key
+            arguments:
+              columns: [customer_id]
+              ref_columns: [customer_id]
+              ref_table: "{{ catalog }}.{{ schema }}.customers_bronze"
+
     properties:
       - name: order_id
         logicalType: string
         physicalType: STRING
-      - name: customer
+        required: true          # -> is_not_null
+        unique: true            # -> is_unique
+
+      - name: customer_id
         logicalType: string
         physicalType: STRING
+        required: true          # -> is_not_null
+
+      - name: status
+        logicalType: string
+        physicalType: STRING
+        logicalTypeOptions:
+          pattern: '^(PENDING|SHIPPED|DELIVERED|CANCELLED)$'   # -> regex_match
+
       - name: quantity
         logicalType: integer
         physicalType: INT
+
       - name: unit_price
         logicalType: number
         physicalType: DECIMAL(10,2)
+
+      - name: order_date
+        logicalType: date
+        physicalType: DATE
+        quality:
+          # Column-level rule, written out in DQX format. "warn": the row stays in silver.
+          - type: custom
+            engine: dqx
+            dimension: timeliness
+            description: The order date must not be in the future.
+            implementation:
+              name: order_date_not_in_future
+              criticality: warn
+              check:
+                function: sql_expression
+                arguments:
+                  expression: "order_date <= current_date()"
+                  msg: "order_date is in the future"
+                  columns: [order_date]
+
       - name: total_amount
         description: quantity * unit_price (computed in silver)
         logicalType: number
         physicalType: DECIMAL(21,2)
         logicalTypeOptions:
-          # DQX turns this into ONE row-level rule: is_in_range(total_amount, 0, 100000)
-          minimum: 0
+          minimum: 0            # minimum + maximum -> is_in_range (row-level)
           maximum: 100000

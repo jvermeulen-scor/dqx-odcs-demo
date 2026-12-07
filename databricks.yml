@@ -55,3 +55,7 @@ resources:
           depends_on: [{ task_key: generate_rules }]
           notebook_task:
             notebook_path: ./src/03_bronze_to_silver.py
+        - task_key: report_results
+          depends_on: [{ task_key: bronze_to_silver }]
+          notebook_task:
+            notebook_path: ./src/04_report_results.py

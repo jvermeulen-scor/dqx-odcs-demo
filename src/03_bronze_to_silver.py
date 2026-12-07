@@ -4,7 +4,9 @@
 # MAGIC 1. Read bronze.
 # MAGIC 2. One transform: `total_amount = quantity * unit_price`.
 # MAGIC 3. Load the rules (made from the contract) and apply them.
-# MAGIC 4. Good rows go to `orders_silver`. Bad rows go to `orders_quarantine`.
+# MAGIC 4. Rows with no **error** go to `orders_silver`.
+# MAGIC    Rows with an error **or** a warning go to `orders_quarantine`, with the reasons in `_errors` / `_warnings`.
+# MAGIC    So a row with only a warning is in both tables: it is loaded, and it is also kept for review.
 
 # COMMAND ----------
 

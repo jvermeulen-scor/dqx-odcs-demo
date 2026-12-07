@@ -1,0 +1,20 @@
+# Databricks bundle state (deployment ids, workspace paths)
+.databricks/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Local secrets and config
+.env
+.env.*
+*.pem
+*.key
+
+# Output from `datacontract export` (see README)
+orders_silver.html
+
+# macOS
+.DS_Store

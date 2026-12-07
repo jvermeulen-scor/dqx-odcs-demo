@@ -1,0 +1,45 @@
+# Databricks Asset Bundle: DQX + ODCS demo
+bundle:
+  name: dqx-odcs-demo
+
+variables:
+  catalog:
+    default: impulse_demo_catalog
+  schema:
+    default: dqx_odcs_demo
+
+targets:
+  demo:
+    default: true
+    workspace:
+      host: https://<workspace-host>
+
+resources:
+  schemas:
+    demo_schema:
+      catalog_name: ${var.catalog}
+      name: ${var.schema}
+      comment: DQX + ODCS demo (bronze, silver, quarantine, rules)
+
+  jobs:
+    dqx_odcs_demo:
+      name: dqx-odcs-demo
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: schema
+          default: ${resources.schemas.demo_schema.name}
+        - name: contract_file
+          default: ${workspace.file_path}/contracts/orders_silver.odcs.yaml
+      tasks:
+        - task_key: create_bronze
+          notebook_task:
+            notebook_path: ./src/01_create_bronze.py
+        - task_key: generate_rules
+          depends_on: [{ task_key: create_bronze }]
+          notebook_task:
+            notebook_path: ./src/02_generate_rules.py
+        - task_key: bronze_to_silver
+          depends_on: [{ task_key: generate_rules }]
+          notebook_task:
+            notebook_path: ./src/03_bronze_to_silver.py

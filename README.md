@@ -37,36 +37,35 @@ DQX turns it into one row-level rule: `is_in_range(total_amount, 0, 100000)`, wi
 
 ## Where things are
 
-- Workspace: the one your CLI profile points to (`<profile>` below)
-- Catalog: `<catalog>`. The `servers:` block in `contracts/orders_silver.odcs.yaml` must use the same catalog.
-
-  To use a different catalog without editing `databricks.yml`, pass `--var` to each bundle command:
-  ```bash
-  databricks bundle deploy -p <profile> --var="catalog=<name>"
-  databricks bundle run dqx_odcs_demo -p <profile> --var="catalog=<name>"
-  ```
-
-  Also update the `servers:` block in the contract and use the same catalog in the `databricks fs cp` path.
-- Contract: volume `<catalog>.dqx_odcs_demo.contracts`, file `orders_silver.odcs.yaml` (path `/Volumes/<catalog>/dqx_odcs_demo/contracts/orders_silver.odcs.yaml`)
-- Tables: `<catalog>.dqx_odcs_demo.*` (`orders_bronze`, `dq_rules`, `orders_silver`, `orders_quarantine`)
+- Workspace: the one your CLI profile points to (`$PROFILE` below)
+- Catalog: `$CATALOG` (default `dqx_odcs_demo_catalog`, set in `databricks.yml`). The `servers:` block in `contracts/orders_silver.odcs.yaml` must use the same catalog, because `datacontract test` reads it from there.
+- Contract: volume `$CATALOG.dqx_odcs_demo.contracts`, file `orders_silver.odcs.yaml` (path `/Volumes/$CATALOG/dqx_odcs_demo/contracts/orders_silver.odcs.yaml`)
+- Tables: `$CATALOG.dqx_odcs_demo.*` (`orders_bronze`, `dq_rules`, `orders_silver`, `orders_quarantine`)
 - Job: `dqx-odcs-demo` (serverless, 3 tasks)
 
 ## Run the demo
 
 You need the Databricks CLI (v0.250+) and the `datacontract` CLI (see [Install the datacontract CLI](#install-the-datacontract-cli)).
 
-Replace `<profile>` with a Databricks CLI profile for your workspace (see `databricks auth login`). If you set `DATABRICKS_HOST` and auth env vars instead, you can leave out `-p`.
+Set these once in your shell. Every command below uses them:
+
+```bash
+export PROFILE=<profile>              # your Databricks CLI profile (see databricks auth login)
+export CATALOG=dqx_odcs_demo_catalog  # catalog for this run; overrides the default in databricks.yml
+```
+
+If you set `DATABRICKS_HOST` and auth env vars instead of a profile, you can leave out `-p "$PROFILE"`.
 
 The run has three steps: **deploy → CLI → run**.
 
 ### 1. Deploy
 
 ```bash
-databricks bundle validate -p <profile>
-databricks bundle deploy   -p <profile>   # creates the schema, the contracts volume, the job and uploads the notebooks
+databricks bundle validate -p "$PROFILE" --var="catalog=$CATALOG"
+databricks bundle deploy   -p "$PROFILE" --var="catalog=$CATALOG"   # creates the schema, the contracts volume, the job and uploads the notebooks
 ```
 
-`bundle deploy` does **not** upload the contract. `databricks.yml` excludes `contracts/`** from the sync.
+`bundle deploy` does **not** upload the contract. `databricks.yml` excludes `contracts/**` from the sync.
 
 ### 2. CLI: lint and upload the contract
 
@@ -76,21 +75,21 @@ datacontract lint contracts/orders_silver.odcs.yaml
 
 # Upload it to the contracts volume (--overwrite replaces the old copy)
 databricks fs cp contracts/orders_silver.odcs.yaml \
-  dbfs:/Volumes/<catalog>/dqx_odcs_demo/contracts/ \
-  --overwrite -p <profile>
+  dbfs:/Volumes/$CATALOG/dqx_odcs_demo/contracts/ \
+  --overwrite -p "$PROFILE"
 ```
 
 ### 3. Run
 
 ```bash
-databricks bundle run dqx_odcs_demo -p <profile>
+databricks bundle run dqx_odcs_demo -p "$PROFILE" --var="catalog=$CATALOG"
 ```
 
 The job reads the contract from the volume, builds the rules, and writes silver and quarantine.
 
 ### How the rules get to Databricks
 
-1. The CLI step uploads the contract to the volume (`/Volumes/<catalog>/dqx_odcs_demo/contracts/`).
+1. The CLI step uploads the contract to the volume (`/Volumes/$CATALOG/dqx_odcs_demo/contracts/`).
 2. The `generate_rules` task reads the contract from the volume, turns it into DQX rules, and saves them to the Delta table `dq_rules`.
 3. The `bronze_to_silver` task loads the rules from `dq_rules`. It does not read the contract.
 
@@ -123,11 +122,13 @@ These commands need the silver table to exist, so run them after step 3.
 ```bash
 export DATACONTRACT_DATABRICKS_SERVER_HOSTNAME=<workspace-host>          # hostname only, without https://
 export DATACONTRACT_DATABRICKS_HTTP_PATH=/sql/1.0/warehouses/<warehouse-id>
-export DATACONTRACT_DATABRICKS_PROFILE=<profile>   # uses your CLI login, no token needed
+export DATACONTRACT_DATABRICKS_PROFILE="$PROFILE"   # uses your CLI login, no token needed
 
 datacontract test contracts/orders_silver.odcs.yaml
 # 🟢 Data contract is valid. Ran 12 checks.   (columns, types, and the min/max rule)
 ```
+
+If `$CATALOG` differs from the contract's `servers.catalog`, `test` checks the wrong tables. Update the contract to match before you run it.
 
 Silver passes because DQX has already moved the bad rows to quarantine.
 
@@ -151,7 +152,7 @@ datacontract export sql  contracts/orders_silver.odcs.yaml                      
 ## Clean up
 
 ```bash
-databricks bundle destroy -p <profile>   # deletes the job, the schema (with its tables) and the contracts volume (with the uploaded file)
+databricks bundle destroy -p "$PROFILE" --var="catalog=$CATALOG"   # deletes the job, the schema (with its tables) and the contracts volume (with the uploaded file)
 ```
 
 ## Links

@@ -13,13 +13,13 @@ You write the rule once, in the contract. DQX makes the check from it.
 orders_bronze ──(1 transform)──> DQX check ──┬──> orders_silver      (good rows)
                                    ▲         └──> orders_quarantine  (bad rows + reason)
                                    │
-contracts/orders_silver.odcs.yaml ─┴─(ODCS → DQX)──> dq_rules  (rule table)
+contracts volume (ODCS file) ──────┴─(ODCS → DQX)──> dq_rules  (rule table)
 ```
 
 | Step | Notebook | What happens |
 |---|---|---|
 | 1 | `src/01_create_bronze.py` | Creates a static bronze table with 6 orders. 2 orders have a negative quantity. |
-| 2 | `src/02_generate_rules.py` | DQX reads the contract and makes the rules. It saves them to the table `dq_rules`. |
+| 2 | `src/02_generate_rules.py` | DQX reads the contract from the volume and makes the rules. It saves them to the table `dq_rules`. |
 | 3 | `src/03_bronze_to_silver.py` | **One transform:** `total_amount = quantity * unit_price`. Then DQX loads the rules and applies them. |
 
 **One rule.** The contract has one constraint:
@@ -35,41 +35,68 @@ DQX turns it into one row-level rule: `is_in_range(total_amount, 0, 100000)`, wi
 
 **Result:** `orders_silver` gets 4 rows. `orders_quarantine` gets 2 rows (O-003, O-005). Each one has an `_errors` column that says why it failed.
 
-**Turned off on purpose** (in `02_generate_rules.py`):
-
-| Option | Value | Why |
-|---|---|---|
-| `generate_schema_validation` | `False` | No schema check. We keep the demo to one rule. |
-| `process_text_rules` | `False` | No AI-generated rules from text, so the result is the same on every run. |
-
 ## Where things are
 
-- Workspace: `<profile>` (https://<workspace-host>)
-- Tables: `impulse_demo_catalog.dqx_odcs_demo.*` (`orders_bronze`, `dq_rules`, `orders_silver`, `orders_quarantine`)
+- Workspace: the one your CLI profile points to (`<profile>` below)
+- Catalog: `<catalog>`. The `servers:` block in `contracts/orders_silver.odcs.yaml` must use the same catalog.
+
+  To use a different catalog without editing `databricks.yml`, pass `--var` to each bundle command:
+  ```bash
+  databricks bundle deploy -p <profile> --var="catalog=<name>"
+  databricks bundle run dqx_odcs_demo -p <profile> --var="catalog=<name>"
+  ```
+
+  Also update the `servers:` block in the contract and use the same catalog in the `databricks fs cp` path.
+- Contract: volume `<catalog>.dqx_odcs_demo.contracts`, file `orders_silver.odcs.yaml` (path `/Volumes/<catalog>/dqx_odcs_demo/contracts/orders_silver.odcs.yaml`)
+- Tables: `<catalog>.dqx_odcs_demo.*` (`orders_bronze`, `dq_rules`, `orders_silver`, `orders_quarantine`)
 - Job: `dqx-odcs-demo` (serverless, 3 tasks)
 
-## Run the demo (deploy to Databricks)
+## Run the demo
 
-You need the Databricks CLI (v0.250+).
+You need the Databricks CLI (v0.250+) and the `datacontract` CLI (see [Install the datacontract CLI](#install-the-datacontract-cli)).
+
+Replace `<profile>` with a Databricks CLI profile for your workspace (see `databricks auth login`). If you set `DATABRICKS_HOST` and auth env vars instead, you can leave out `-p`.
+
+The run has three steps: **deploy → CLI → run**.
+
+### 1. Deploy
 
 ```bash
 databricks bundle validate -p <profile>
-databricks bundle deploy   -p <profile>   # uploads the notebooks + contract, creates the schema + job
+databricks bundle deploy   -p <profile>   # creates the schema, the contracts volume, the job and uploads the notebooks
+```
+
+`bundle deploy` does **not** upload the contract. `databricks.yml` excludes `contracts/`** from the sync.
+
+### 2. CLI: lint and upload the contract
+
+```bash
+# Check that the contract is valid ODCS before it ships
+datacontract lint contracts/orders_silver.odcs.yaml
+
+# Upload it to the contracts volume (--overwrite replaces the old copy)
+databricks fs cp contracts/orders_silver.odcs.yaml \
+  dbfs:/Volumes/<catalog>/dqx_odcs_demo/contracts/ \
+  --overwrite -p <profile>
+```
+
+### 3. Run
+
+```bash
 databricks bundle run dqx_odcs_demo -p <profile>
 ```
 
-> **Note for this machine:** the `<profile>` profile in `~/.databrickscfg` has an old `workspace_id`, so `bundle deploy` refuses it.
-> Use the fixed copy first: `export DATABRICKS_CONFIG_FILE=<your-config-file>`
+The job reads the contract from the volume, builds the rules, and writes silver and quarantine.
 
 ### How the rules get to Databricks
 
-1. `bundle deploy` uploads the contract to the workspace (`.../files/contracts/orders_silver.odcs.yaml`).
-2. The `generate_rules` task turns the contract into DQX rules and saves them to the Delta table `dq_rules`.
+1. The CLI step uploads the contract to the volume (`/Volumes/<catalog>/dqx_odcs_demo/contracts/`).
+2. The `generate_rules` task reads the contract from the volume, turns it into DQX rules, and saves them to the Delta table `dq_rules`.
 3. The `bronze_to_silver` task loads the rules from `dq_rules`. It does not read the contract.
 
-To change a rule: edit the contract, then run `bundle deploy` and `bundle run` again. Nothing else changes.
+To change a rule: edit the contract, run `datacontract lint`, run the `databricks fs cp` upload again, then run `bundle run`. Nothing needs a redeploy.
 
-## Use the ODCS CLI (`datacontract`)
+## Install the datacontract CLI
 
 The Data Contract CLI (https://cli.datacontract.com) works with the same contract file. You can run it on your laptop or in CI.
 
@@ -80,17 +107,21 @@ uv tool install --python 3.11 'datacontract-cli[databricks]'
 # or run it once without installing: uvx --python 3.11 --from 'datacontract-cli[databricks]' datacontract ...
 ```
 
-**1. Lint:** is the YAML a valid ODCS contract?
+**Lint** is the check used in step 2. It answers: is the YAML a valid ODCS contract?
 
 ```bash
 datacontract lint contracts/orders_silver.odcs.yaml
 # 🟢 Data contract is valid against ODCS v3.0.2
 ```
 
-**2. Test:** does the real table match the contract? The CLI reads `servers:` in the contract to find the catalog and schema. It runs SQL on a SQL warehouse.
+## After the run
+
+These commands need the silver table to exist, so run them after step 3.
+
+**Test:** does the real table match the contract? The CLI reads `servers:` in the contract to find the catalog and schema. It runs SQL on a SQL warehouse.
 
 ```bash
-export DATACONTRACT_DATABRICKS_SERVER_HOSTNAME=<workspace-host>
+export DATACONTRACT_DATABRICKS_SERVER_HOSTNAME=<workspace-host>          # hostname only, without https://
 export DATACONTRACT_DATABRICKS_HTTP_PATH=/sql/1.0/warehouses/<warehouse-id>
 export DATACONTRACT_DATABRICKS_PROFILE=<profile>   # uses your CLI login, no token needed
 
@@ -100,35 +131,27 @@ datacontract test contracts/orders_silver.odcs.yaml
 
 Silver passes because DQX has already moved the bad rows to quarantine.
 
-**3. Export (optional):**
+**Export (optional):**
 
 ```bash
 datacontract export html contracts/orders_silver.odcs.yaml --output orders_silver.html   # a readable page
 datacontract export sql  contracts/orders_silver.odcs.yaml                               # CREATE TABLE DDL
 ```
 
-> **Note on `datacontract export dqx`:** the CLI exports only rules written as `type: custom, engine: dqx` in the contract.
+> **Note on** `datacontract export dqx`**:** the CLI exports only rules written as `type: custom, engine: dqx` in the contract.
 > This demo uses a normal ODCS constraint (`minimum`/`maximum`), so the CLI export returns `[]`.
-> The conversion from ODCS constraints to DQX rules is done by **DQX's** `DQGenerator.generate_rules_from_contract` (step 2).
-
-### Who does what
-
-| | ODCS CLI (`datacontract test`) | DQX |
-|---|---|---|
-| Runs | Laptop or CI, on a SQL warehouse | Inside the Spark pipeline |
-| Checks | The whole table: pass or fail | Each row: good or quarantine |
-| Use it for | A gate in CI/CD, checking a table after it is written | Stopping bad rows before they reach silver |
+> The conversion from ODCS constraints to DQX rules is done by **DQX's** `DQGenerator.generate_rules_from_contract` (step 2 of the job).
 
 ## Good to know
 
-- DQX version `0.17.2` is pinned. In this version, a **single** bound (only `minimum`) becomes a check on the whole dataset, so all rows go to quarantine. Set **both** `minimum` and `maximum` to get a row-level check. (Newer DQX versions make a single bound row-level too.)
+- DQX version `0.17.2` is pinned.
 - The notebooks install DQX with `%pip` because serverless notebook tasks do not take job environments.
 - The rule keeps a link to the contract in `user_metadata` (`contract_id`, `contract_version`, `field`), so you can trace each check back to the contract.
 
 ## Clean up
 
 ```bash
-databricks bundle destroy -p <profile>   # deletes the job and the schema (with its tables)
+databricks bundle destroy -p <profile>   # deletes the job, the schema (with its tables) and the contracts volume (with the uploaded file)
 ```
 
 ## Links

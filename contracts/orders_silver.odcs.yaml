@@ -12,7 +12,7 @@ description:
 servers:
   - server: demo
     type: databricks
-    catalog: impulse_demo_catalog
+    catalog: dqx_odcs_demo_catalog
     schema: dqx_odcs_demo
 
 schema:

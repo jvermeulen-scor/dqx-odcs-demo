@@ -2,17 +2,21 @@
 bundle:
   name: dqx-odcs-demo
 
+# The contract is uploaded with the Databricks CLI (see README), not by bundle deploy.
+sync:
+  exclude:
+    - contracts/**
+
 variables:
   catalog:
-    default: impulse_demo_catalog
+    default: dqx_odcs_demo_catalog
   schema:
     default: dqx_odcs_demo
 
+# The workspace comes from your CLI profile (-p <profile>) or DATABRICKS_HOST.
 targets:
   demo:
     default: true
-    workspace:
-      host: https://<workspace-host>
 
 resources:
   schemas:
@@ -20,6 +24,14 @@ resources:
       catalog_name: ${var.catalog}
       name: ${var.schema}
       comment: DQX + ODCS demo (bronze, silver, quarantine, rules)
+
+  volumes:
+    contracts:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.demo_schema.name}
+      name: contracts
+      volume_type: MANAGED
+      comment: ODCS contract files, uploaded with the Databricks CLI
 
   jobs:
     dqx_odcs_demo:
@@ -30,7 +42,7 @@ resources:
         - name: schema
           default: ${resources.schemas.demo_schema.name}
         - name: contract_file
-          default: ${workspace.file_path}/contracts/orders_silver.odcs.yaml
+          default: /Volumes/${var.catalog}/${var.schema}/contracts/orders_silver.odcs.yaml
       tasks:
         - task_key: create_bronze
           notebook_task:

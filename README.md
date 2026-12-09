@@ -83,7 +83,7 @@ databricks bundle validate -p "$PROFILE" --var="catalog=$CATALOG"
 databricks bundle deploy   -p "$PROFILE" --var="catalog=$CATALOG"   # creates the schema, the contracts volume, the job and uploads the notebooks
 ```
 
-`bundle deploy` does **not** upload the contract. `databricks.yml` excludes `contracts/**` from the sync.
+`bundle deploy` does **not** upload the contract. `databricks.yml` excludes `contracts/`** from the sync.
 
 ### 2. CLI: lint and upload the contract
 
@@ -163,15 +163,6 @@ datacontract export sql  contracts/orders_silver.odcs.yaml                      
 > **Note on** `datacontract export dqx`**:** the CLI exports only rules written as `type: custom, engine: dqx` in the contract.
 > Here that gives 2 rules (`foreign_key`, `sql_expression`), with `{{ catalog }}` still in them. It does not give the 5 ODCS constraints.
 > The conversion of all 7 rules is done by **DQX's** `DQGenerator.generate_rules_from_contract` (step 2 of the job).
-
-## Good to know
-
-- DQX version `0.17.2` is pinned. Use **both** `minimum` and `maximum`: in this version a single bound becomes a check on the whole table, not on each row.
-- The `foreign_key` rule needs the full table name. The contract uses `{{ catalog }}.{{ schema }}.customers_bronze`. DQX does not fill in placeholders, so notebook 02 replaces them before it gives the contract to DQX (`DataContract(data_contract_str=...)`).
-- `dimension` on the written-out rules is the standard ODCS field. DQX copies it into the rule, next to the dimension it sets on the converted rules.
-- `is_unique` flags **every** copy of a duplicate, so both O-007 rows go to quarantine.
-- The notebooks install DQX with `%pip` because serverless notebook tasks do not take job environments.
-- Each rule keeps a link to the contract in `user_metadata` (`contract_id`, `contract_version`, `field`), so you can trace each check back to the contract.
 
 ## Clean up
 
